@@ -1,0 +1,258 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>FastAPI 貪吃蛇遊戲</title>
+    <style>
+        body {
+            font-family: Arial, sans-serif;
+            max-width: 800px;
+            margin: 0 auto;
+            padding: 20px;
+            background-color: #f5f5f5;
+        }
+        .container {
+            background-color: white;
+            padding: 30px;
+            border-radius: 10px;
+            box-shadow: 0 2px 10px rgba(0,0,0,0.1);
+        }
+        h1 {
+            color: #333;
+            text-align: center;
+        }
+        .game-info {
+            display: flex;
+            justify-content: space-between;
+            margin: 20px 0;
+            padding: 15px;
+            background-color: #e7f3ff;
+            border-radius: 5px;
+        }
+        .controls {
+            margin: 20px 0;
+            padding: 15px;
+            background-color: #f9f9f9;
+            border-radius: 5px;
+        }
+        .controls h3 {
+            margin-top: 0;
+        }
+        .key {
+            display: inline-block;
+            padding: 5px 10px;
+            background-color: #333;
+            color: white;
+            border-radius: 3px;
+            margin: 2px;
+        }
+        .buttons {
+            text-align: center;
+            margin: 20px 0;
+        }
+        button {
+            background-color: #4CAF50;
+            color: white;
+            padding: 12px 24px;
+            border: none;
+            border-radius: 5px;
+            cursor: pointer;
+            font-size: 16px;
+            margin: 10px;
+        }
+        button:hover {
+            background-color: #45a049;
+        }
+        .instructions {
+            background-color: #e7f3ff;
+            padding: 15px;
+            border-radius: 5px;
+            margin-top: 20px;
+        }
+        .instructions h3 {
+            margin-top: 0;
+        }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <h1>🎮 FastAPI 貪吃蛇遊戲</h1>
+        <p>使用 FastAPI 和 WebSocket 實現的即時貪吃蛇遊戲！</p>
+        
+        <div class="game-info">
+            <div>分數：<span id="score">0</span></div>
+            <div>遊戲狀態：<span id="game-status">進行中</span></div>
+        </div>
+        
+        <div class="buttons">
+            <button onclick="startGame()">開始遊戲</button>
+            <button onclick="resetGame()">重置遊戲</button>
+        </div>
+        
+        <div class="controls">
+            <h3>控制方式：</h3>
+            <p>使用鍵盤方向鍵控制蛇的移動：</p>
+            <p>
+                <span class="key">↑</span> 向上<br>
+                <span class="key">↓</span> 向下<br>
+                <span class="key">←</span> 向左<br>
+                <span class="key">→</span> 向右
+            </p>
+        </div>
+        
+        <div class="instructions">
+            <h3>遊戲規則：</h3>
+            <ul>
+                <li>控制蛇吃到食物獲得分數</li>
+                <li>吃到食物蛇會變長</li>
+                <li>碰到牆壁或自己的身體遊戲結束</li>
+                <li>分數越高，蛇移動越快</li>
+            </ul>
+        </div>
+        
+        <div id="game-container" style="display:none;">
+            <canvas id="game-canvas" width="600" height="450"></canvas>
+        </div>
+    </div>
+
+    <script>
+        let ws = null;
+        let player_id = 'player_' + Math.random().toString(36).substr(2, 9);
+        let gameActive = false;
+        let scoreElement = document.getElementById('score');
+        let gameStatusElement = document.getElementById('game-status');
+        let gameContainer = document.getElementById('game-container');
+        let canvas = document.getElementById('game-canvas');
+        let ctx = canvas.getContext('2d');
+        
+        // 遊戲常量
+        const GRID_WIDTH = 20;
+        const GRID_HEIGHT = 15;
+        const CELL_SIZE = 30;
+        
+        function initGame() {
+            canvas.width = GRID_WIDTH * CELL_SIZE;
+            canvas.height = GRID_HEIGHT * CELL_SIZE;
+            gameContainer.style.display = 'block';
+        }
+        
+        function startGame() {
+            if (gameActive) return;
+            gameActive = true;
+            initGame();
+            startWebSocketConnection();
+        }
+        
+        function startWebSocketConnection() {
+            // 連接到 WebSocket
+            ws = new WebSocket(`ws://${window.location.host}/ws/${player_id}`);
+            
+            ws.onopen = function(event) {
+                console.log('WebSocket 連線已建立');
+                document.getElementById('game-status').textContent = '遊戲中';
+            };
+            
+            ws.onmessage = function(event) {
+                const data = JSON.parse(event.data);
+                updateGame(data);
+            };
+            
+            ws.onclose = function(event) {
+                gameActive = false;
+                document.getElementById('game-status').textContent = '已離開';
+                console.log('WebSocket 連線已關閉');
+            };
+            
+            ws.onerror = function(error) {
+                console.error('WebSocket 錯誤:', error);
+            };
+        }
+        
+        function resetGame() {
+            fetch(`/api/reset/${player_id}`, { method: 'POST' })
+                .then(response => response.json())
+                .then(data => {
+                    if (data.status === 'success') {
+                        scoreElement.textContent = '0';
+                        document.getElementById('game-status').textContent = '進行中';
+                    }
+                });
+        }
+        
+        function updateGame(data) {
+            // 更新分數
+            scoreElement.textContent = data.score;
+            
+            // 更新遊戲狀態
+            if (data.game_over) {
+                document.getElementById('game-status').textContent = '遊戲結束';
+                gameActive = false;
+            }
+            
+            // 繪製遊戲畫面
+            drawGame(data.snake, data.food);
+        }
+        
+        function drawGame(snake, food) {
+            ctx.clearRect(0, 0, canvas.width, canvas.height);
+            
+            // 繪製格子背景
+            for (let y = 0; y < GRID_HEIGHT; y++) {
+                for (let x = 0; x < GRID_WIDTH; x++) {
+                    ctx.strokeStyle = '#ddd';
+                    ctx.strokeRect(x * CELL_SIZE, y * CELL_SIZE, CELL_SIZE, CELL_SIZE);
+                }
+            }
+            
+            // 繪製蛇
+            snake.forEach((segment, index) => {
+                const [x, y] = segment;
+                ctx.fillStyle = index === 0 ? '#4CAF50' : '#8BC34A';  // 蛇頭顏色不同
+                ctx.fillRect(x * CELL_SIZE, y * CELL_SIZE, CELL_SIZE, CELL_SIZE);
+                
+                // 繪製蛇頭的點
+                if (index === 0) {
+                    ctx.fillStyle = '#333';
+                    // 簡單的蛇眼
+                    ctx.beginPath();
+                    ctx.arc(x * CELL_SIZE + CELL_SIZE/2, y * CELL_SIZE + CELL_SIZE/2, 4, 0, 2 * Math.PI);
+                    ctx.fill();
+                }
+            });
+            
+            // 繪製食物
+            const [food_x, food_y] = food;
+            ctx.fillStyle = '#f44336';
+            ctx.beginPath();
+            ctx.arc(food_x * CELL_SIZE + CELL_SIZE/2, food_y * CELL_SIZE + CELL_SIZE/2, CELL_SIZE/2 - 2, 0, 2 * Math.PI);
+            ctx.fill();
+        }
+        
+        // 鍵盤控制
+        document.addEventListener('keydown', function(event) {
+            if (!gameActive || !ws || ws.readyState !== WebSocket.OPEN) return;
+            
+            let direction = null;
+            switch(event.key) {
+                case 'ArrowUp':
+                    direction = 'up';
+                    break;
+                case 'ArrowDown':
+                    direction = 'down';
+                    break;
+                case 'ArrowLeft':
+                    direction = 'left';
+                    break;
+                case 'ArrowRight':
+                    direction = 'right';
+                    break;
+            }
+            
+            if (direction) {
+                ws.send(JSON.stringify({action: 'move', direction: direction}));
+            }
+        });
+    </script>
+</body>
+</html>
